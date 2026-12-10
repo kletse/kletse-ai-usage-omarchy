@@ -53,6 +53,41 @@ function untilText(resetsAtSec, nowMs) {
   return parts.minutes + "m"
 }
 
+// How far through its window a limit is, 0 to 1, from its period and reset time; null when
+// either is unknown.
+function elapsedFraction(window, nowMs) {
+  if (!window) return null
+  var period = Number(window.period)
+  var reset = Number(window.resetsAt)
+  if (!(period > 0) || !(reset > 0) || !isFinite(period) || !isFinite(reset)) return null
+  var fraction = 1 - (reset - nowMs / 1000) / period
+  return isFinite(fraction) ? Math.max(0, Math.min(1, fraction)) : null
+}
+
+// Pace against an even rate: { expected, runsOutInSec }. `expected` is the percent an even rate
+// would have used by now; `runsOutInSec` is when the current rate reaches 100%, only when that
+// comes before the reset. Early in a window one burst projects wildly, so that waits until a
+// tenth of it has passed. null without a period and reset time.
+function pace(window, nowMs) {
+  var fraction = elapsedFraction(window, nowMs)
+  if (fraction === null) return null
+  var used = clampPercent(window.usedPercent)
+  var result = { expected: fraction * 100, runsOutInSec: null }
+  var period = Number(window.period)
+  var untilReset = Number(window.resetsAt) - nowMs / 1000
+  var elapsed = period - untilReset
+  if (elapsed * 10 >= period && untilReset > 0 && used > 0 && used < 100) {
+    var untilFull = (100 - used) * elapsed / used
+    if (untilFull < untilReset) result.runsOutInSec = untilFull
+  }
+  return result
+}
+
+// "2d 3h", "4h 12m", or "12m" for a number of seconds.
+function durationText(seconds) {
+  return untilText(seconds, 0)
+}
+
 // How long ago `atSec` was, coarsely: { unit: "now" | "m" | "h" | "d", value }.
 function age(atSec, nowMs) {
   var seconds = Math.max(0, Math.floor(nowMs / 1000 - Number(atSec)))

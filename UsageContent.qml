@@ -43,6 +43,8 @@ Column {
   component Meter: Item {
     id: meter
     property real percent: 0
+    // Where an even pace would be by now, in percent; negative when unknown.
+    property real expected: -1
     implicitHeight: Math.max(4, Style.space(6))
 
     Rectangle {
@@ -61,11 +63,24 @@ Column {
       color: root.view ? root.view.levelColor(meter.percent) : root.foreground
       Behavior on width { NumberAnimation { duration: Style.duration(160); easing.type: Easing.OutCubic } }
     }
+
+    // The pace mark: a little taller than the track, so it reads on the fill and off it.
+    Rectangle {
+      visible: meter.expected >= 0
+      width: Math.max(2, Style.space(2))
+      height: track.height + Style.space(4)
+      radius: width / 2
+      anchors.verticalCenter: track.verticalCenter
+      x: Math.max(0, Math.min(track.width - width, track.width * Model.clampPercent(meter.expected) / 100 - width / 2))
+      color: root.foreground
+    }
   }
 
   component WindowRow: Column {
     id: row
     property var window: ({})
+    readonly property var pace: root.view ? Model.pace(row.window, root.view.nowMs) : null
+    readonly property string runsOut: root.view ? root.view.runsOutText(row.window) : ""
     spacing: Style.space(4)
 
     Item {
@@ -117,12 +132,21 @@ Column {
         text: Model.percentText(row.window.usedPercent)
         font.pixelSize: Style.font.bodySmall
         font.bold: true
+
+        HoverHandler { id: percentHover }
+        PanelToolTip {
+          visible: percentHover.hovered && text !== ""
+          implicitWidth: Math.min(implicitContentWidth + leftPadding + rightPadding, Style.space(300))
+          text: root.view ? root.view.paceTooltip(row.window) : ""
+          fontFamily: root.fontFamily
+        }
       }
     }
 
     Meter {
       width: parent.width
       percent: Number(row.window.usedPercent) || 0
+      expected: row.pace ? row.pace.expected : -1
     }
 
     PlainText {
@@ -130,6 +154,17 @@ Column {
       width: parent.width
       text: String(row.window.detail || "")
       color: root.dim
+      font.pixelSize: Style.font.caption
+      elide: Text.ElideRight
+    }
+
+    // Said in the meter's color once it warns, and quietly before that.
+    PlainText {
+      visible: row.runsOut !== ""
+      width: parent.width
+      text: row.runsOut
+      color: !root.view ? root.foreground
+        : (Model.level(row.window.usedPercent) === "normal" ? root.dim : root.view.levelColor(row.window.usedPercent))
       font.pixelSize: Style.font.caption
       elide: Text.ElideRight
     }

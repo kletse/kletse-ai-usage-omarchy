@@ -167,3 +167,28 @@ test("lists QML hands back count as lists", () => {
   const asWrapper = (list) => Object.assign({ length: list.length }, list);
   assert.deepEqual(plain(Model.changedClaudeSegments(asWrapper(before), asWrapper(after))), [0]);
 });
+
+test("pace against an even rate", () => {
+  const now = 1_800_000_000_000;
+  const hour = 3600;
+  const window = (used, elapsedHours, periodHours = 100) =>
+    ({ usedPercent: used, period: periodHours * hour, resetsAt: now / 1000 + (periodHours - elapsedHours) * hour });
+  assert.equal(Model.elapsedFraction(window(0, 25), now), 0.25);
+  // Unknown period or reset: no mark. A reset in the past or a window not begun clamps.
+  assert.equal(Model.pace({ usedPercent: 50, resetsAt: now / 1000 + hour }, now), null);
+  assert.equal(Model.pace({ usedPercent: 50, period: hour }, now), null);
+  assert.equal(Model.pace(null, now), null);
+  assert.equal(Model.elapsedFraction(window(0, 150), now), 1);
+  assert.equal(Model.elapsedFraction(window(0, -5), now), 0);
+  // Behind or on pace never runs out; ahead of it runs out before the reset.
+  assert.deepEqual(plain(Model.pace(window(20, 50), now)), { expected: 50, runsOutInSec: null });
+  assert.equal(Model.pace(window(50, 50), now).runsOutInSec, null);
+  assert.equal(Model.pace(window(80, 40), now).runsOutInSec, 10 * hour);
+  // Too early in the window to project, nothing used, or already full.
+  assert.equal(Model.pace(window(90, 9), now).runsOutInSec, null);
+  assert.equal(Model.pace(window(90, 10), now).runsOutInSec, 10 * hour / 9);
+  assert.equal(Model.pace(window(0, 50), now).runsOutInSec, null);
+  assert.equal(Model.pace(window(100, 50), now).runsOutInSec, null);
+  assert.equal(Model.durationText(26 * hour + 60), "1d 2h");
+  assert.equal(Model.durationText(90), "1m");
+});

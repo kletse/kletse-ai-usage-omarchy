@@ -22,7 +22,10 @@ so there's nothing to sign in to.
   - **Claude:** 5-hour session, weekly, per-model weekly (e.g. Fable), and the monthly spend cap on
     Enterprise plans.
   - **Codex:** 5-hour, weekly, and any extra per-model limits.
-- **Colour-coded** in your theme's own colours: meters turn yellow at 75% and red at 90%.
+- **Colour-coded** in your theme's own colours: meters and the bar's numbers turn yellow at 75% and
+  red at 90%. A number in the bar fades while it is a cached copy or its last fetch failed.
+- **Pace:** each meter marks where an even pace would be by now, and says when the limit runs out
+  if you keep going at the current rate and that comes before it resets.
 - **An animated mascot:** each Claude mascot plays one of 35 little animations when its usage
   changes, and now and then for no reason. See [The mascot](#the-mascot).
 - **Automatic Claude renewal:** runs Claude Code's local `/usage` command four minutes before the
@@ -62,7 +65,8 @@ after a `git pull` run `omarchy restart shell` to load the new version.
 - On a Claude account, the **SESSION / WEEK** chip chooses what the bar shows for it: the 5-hour
   session or the overall weekly allowance (not a per-model limit). All limits stay in the panel. If
   weekly usage isn't reported, Week shows a dash.
-- Hovering a reset time shows the exact date; hovering the bar lists every account's number.
+- Hovering a reset time shows the exact date; hovering a percentage explains the pace mark;
+  hovering the bar lists every account's number.
 - `omarchy-shell ward.ai-usage toggle`, `open`, `close` and `refresh` work from keybindings and
   scripts.
 

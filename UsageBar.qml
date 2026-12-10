@@ -100,6 +100,11 @@ Grid {
           ? mark.height + segment.gap - (Math.floor(baselineOffset) - metrics.figureHeight)
           : Math.round((segment.height - implicitHeight) / 2 + metrics.offset)
         text: segment.separator ? "" : segment.modelData.text
+        // Yellow from 75% and red from 90%, like the panel's meters; faded while the number is
+        // a cached copy or the last fetch failed.
+        color: !root.view ? "white"
+          : (segment.separator ? root.view.barForeground : root.view.barLevelColor(segment.modelData.level))
+        opacity: !segment.separator && root.view && root.view.isAccountStale(segment.modelData.index) ? 0.5 : 1
       }
     }
   }

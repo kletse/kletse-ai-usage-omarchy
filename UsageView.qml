@@ -80,6 +80,35 @@ QtObject {
       || nowMs / 1000 - Number(snapshot.fetchedAt) > Math.max(2 * refreshIntervalSec, 900))
   }
 
+  // Whether account `index`'s numbers are old: a cached copy, a failed fetch, or a long gap.
+  function isAccountStale(index) {
+    var entry = accounts[index]
+    return !!entry && !!entry.snapshot && (isStale(entry.snapshot) || entry.fetchFailed === true)
+  }
+
+  // The bar's number in the meters' colors once it warns; otherwise the bar's own text color.
+  function barLevelColor(level) {
+    return level === "critical" ? criticalColor : (level === "warning" ? warningColor : barForeground)
+  }
+
+  function paceTooltip(window) {
+    var pace = Model.pace(window, nowMs)
+    if (!pace) return ""
+    var text = t("paceTooltip", "The mark is where an even pace would be by now: %1.").arg(Model.percentText(pace.expected))
+    if (pace.runsOutInSec !== null) {
+      text += "\n" + t("paceRunsOutTooltip", "At the current pace this runs out in about %1, %2 before it resets.")
+        .arg(Model.durationText(pace.runsOutInSec))
+        .arg(Model.durationText(Number(window.resetsAt) - nowMs / 1000 - pace.runsOutInSec))
+    }
+    return text
+  }
+
+  function runsOutText(window) {
+    var pace = Model.pace(window, nowMs)
+    if (!pace || pace.runsOutInSec === null) return ""
+    return t("paceRunsOut", "Runs out in ~%1 at this pace").arg(Model.durationText(pace.runsOutInSec))
+  }
+
   function resetText(window) {
     if (!window || !window.resetsAt) return ""
     if (window.resetIsEstimate) return t("resetEstimate", "↻ ~%1").arg(formatDate(window.resetsAt, "d MMM"))
@@ -102,7 +131,8 @@ QtObject {
       var entry = accounts[i]
       var name = String(entry.name || "") + (entry.group ? " (" + entry.group + ")" : "")
       var what = entry.headline ? " · " + String(entry.headline.label || "") : ""
-      lines.push(name + ": " + String(entry.menuText || "–") + what)
+      var line = name + ": " + String(entry.menuText || "–") + what
+      lines.push(isAccountStale(i) ? t("tooltipCached", "%1 (cached)").arg(line) : line)
     }
     return lines.join("\n")
   }
