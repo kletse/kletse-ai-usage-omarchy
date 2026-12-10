@@ -21,9 +21,13 @@ so there's nothing to sign in to.
 - **Every limit in the panel**, with the time until it resets:
   - **Claude:** 5-hour session, weekly, per-model weekly (e.g. Fable), and the monthly spend cap on
     Enterprise plans.
-  - **Codex:** 5-hour, weekly, and any extra per-model limits.
+  - **Codex:** 5-hour, weekly, and any extra per-model limits, plus the free limit resets you hold
+    and when each expires (in yellow when that is within two days).
 - **Colour-coded** in your theme's own colours: meters and the bar's numbers turn yellow at 75% and
   red at 90%. A number in the bar fades while it is a cached copy or its last fetch failed.
+- **Notifications**, when you turn them on: at 90%, when a limit is used up, when a weekly limit
+  is on pace to run out before it resets, and when a free Codex reset is about to expire unused.
+  See [Notifications](#notifications).
 - **Pace:** each meter marks where an even pace would be by now, and says when the limit runs out
   if you keep going at the current rate and that comes before it resets.
 - **An animated mascot:** each Claude mascot plays one of 35 little animations when its usage
@@ -137,13 +141,31 @@ omarchy bar set ward.ai-usage colorMascot false --json
 | `colorMascot` | `true` | The Claude mascot in its orange; `false` draws it in the bar's text colour. |
 | `animations` | `true` | Mascots animate when usage changes and now and then. |
 | `renewClaude` | `true` | Renew Claude logins shortly before their access tokens expire. |
+| `notifications` | `false` | Notify when a limit nears or reaches its end; see [Notifications](#notifications). |
+
+## Notifications
+
+Turn them on with `omarchy bar set ward.ai-usage notifications true --json`. You get one when:
+
+- a limit reaches **90%**, and again when it is **used up**, with the time until it resets;
+- a weekly or monthly limit that is at least half used is **on pace to run out** before it resets;
+- a free Codex reset will **expire unused** within a day.
+
+Each is sent once per limit and window, so a new week can warn you again. Notifications come only
+from fresh usage, never from a cached copy, and the first update after the shell starts only takes
+note of what is already true, so a restart doesn't repeat them. Clicking one opens the panel.
+
+```sh
+omarchy-shell ward.ai-usage alerts             # what would be notified right now
+omarchy-shell ward.ai-usage testNotification   # send a test one
+```
 
 ## The mascot
 
 Each Claude account's icon in the bar is the Claude Code mascot, drawn as crisp pixel art at the
 height of the numbers beside it. When an account's usage changes, its mascot plays a random
 animation (two that change together never play the same one), and about every ten minutes one
-mascot plays one just because. Click the big mascot in the panel to see one.
+mascot plays one just because.
 
 <p align="center">
   <img src="docs/animations.gif" alt="All 35 mascot animations playing in a grid" width="696">
@@ -188,6 +210,9 @@ after the machine wakes from sleep, respecting API rate-limit back-off.
 ### Codex
 
 - **Endpoint:** `GET https://chatgpt.com/backend-api/wham/usage`, the data behind `/status`.
+- **Free resets:** when that response says you hold any, `GET
+  https://chatgpt.com/backend-api/wham/rate-limit-reset-credits` lists them with their expiry
+  dates. Only reads: using a reset is up to you, in Codex.
 - **Token:** the ChatGPT login from `$CODEX_HOME/auth.json`.
 - **If the request fails**, the widget shows the newest rate-limit snapshot Codex wrote to
   `$CODEX_HOME/sessions/`, marked as cached.

@@ -247,6 +247,72 @@ class Codex(Sandbox):
         self.assertEqual(snap["plan"], "Pro")
         self.assertEqual(snap["windows"][0]["label"], "5-hour")
 
+    def test_reset_credits(self):
+        now = ai.parse_iso("2026-12-10T12:00:00Z")
+        listing = {"credits": [
+            {"status": "available", "is_supported_by_plan": True, "title": "Full reset (Weekly + 5 hr)",
+             "expires_at": "2026-12-26T04:40:09.215427Z"},
+            {"status": "available", "title": "Sooner", "expires_at": "2026-12-12T20:02:54.664305Z"},
+            {"status": "redeemed", "title": "Used", "expires_at": "2026-12-20T00:00:00Z"},
+            {"status": "available", "is_supported_by_plan": False, "title": "Other plan", "expires_at": "2026-12-20T00:00:00Z"},
+            {"status": "available", "title": "Expired", "expires_at": "2026-12-01T00:00:00Z"},
+            {"status": "available", "title": "x" * 200},
+            "junk",
+        ]}
+        credits = ai.codex_reset_credits(listing, now)
+        self.assertEqual([c["title"] for c in credits], ["Sooner", "Full reset (Weekly + 5 hr)", "x" * 80])
+        self.assertEqual(credits[0]["expiresAt"], ai.parse_iso("2026-12-12T20:02:54Z"))
+        self.assertIsNone(credits[2]["expiresAt"])
+        self.assertEqual(ai.codex_reset_credits({"credits": "no"}), [])
+        self.assertEqual(ai.codex_reset_count({"rate_limit_reset_credits": {"available_count": 2}}), 2)
+        self.assertIsNone(ai.codex_reset_count({}))
+
+        home = self.root / "codex-resets"
+        home.mkdir()
+        (home / "auth.json").write_text(json.dumps({"tokens": {"access_token": "fixture-token"}}))
+        codex = ai.CodexProvider(account("Codex", "codex", str(home)))
+
+        def fetch(count, listing_response):
+            asked = []
+
+            def fake_get(url, headers, service):
+                asked.append(url)
+                if url == ai.CODEX_RESET_CREDITS_URL:
+                    if isinstance(listing_response, Exception):
+                        raise listing_response
+                    return listing_response
+                usage = {"rate_limit": {}}
+                if count is not None:
+                    usage["rate_limit_reset_credits"] = {"available_count": count}
+                return 200, json.dumps(usage).encode(), {}
+
+            with mock.patch.object(ai, "http_get", fake_get):
+                return codex.fetch(now)["resetCredits"], asked
+
+        # The list is only asked for when the usage response says there is something in it.
+        self.assertEqual(fetch(None, None), (None, [ai.CODEX_USAGE_URL]))
+        self.assertEqual(fetch(0, None), ([], [ai.CODEX_USAGE_URL]))
+        credits, asked = fetch(2, (200, json.dumps(listing).encode(), {}))
+        self.assertEqual(asked, [ai.CODEX_USAGE_URL, ai.CODEX_RESET_CREDITS_URL])
+        self.assertEqual(len(credits), 3)
+        # A list that can't be read still shows the count, without dates.
+        for failure in [(500, b"", {}), ai.FetchError("Could not reach ChatGPT"), (200, b"not json", {})]:
+            self.assertEqual(fetch(2, failure)[0], [{"title": None, "expiresAt": None}] * 2)
+
+    def test_reset_credits_survive_the_status_file_and_show_as_text(self):
+        snap = ai.snapshot([], fetched_at=100, reset_credits=[{"title": "Full reset", "expiresAt": 100 + 2 * 86400 + 3600},
+                                                               {"title": None, "expiresAt": None}, "junk"])
+        clean = ai.clean_snapshot(snap)
+        self.assertEqual(clean["resetCredits"], [{"title": "Full reset", "expiresAt": 100 + 2 * 86400 + 3600},
+                                                 {"title": None, "expiresAt": None}])
+        self.assertIsNone(ai.clean_snapshot(ai.snapshot([], fetched_at=100))["resetCredits"])
+        status = ai.empty_status()
+        status["accounts"] = [{"name": "Codex", "provider": "codex", "menuText": "1%", "snapshot": clean}]
+        text = ai.render_text(status, now=100)
+        self.assertIn("Reset available: Full reset · expires in 2d 1h", text)
+        self.assertIn("Reset available: Reset · expiry unknown", text)
+        self.assertNotIn("Full reset", ai.render_text(status, now=100 + 3 * 86400))
+
     def test_rate_limit_sets_retry_after(self):
         home = self.root / "codex-limited"
         home.mkdir()
@@ -307,6 +373,28 @@ class Claude(Sandbox):
         with mock.patch.object(ai, "http_get", lambda *_: (200, b"not json", {})):
             with self.assertRaises(ai.FetchError):
                 ai.ClaudeProvider(login).fetch()
+
+    def test_max_plans_name_their_tier(self):
+        self.assertEqual(ai.claude_plan_name("claude_max", "default_claude_max_5x"), "Max 5x")
+        self.assertEqual(ai.claude_plan_name("claude_max", "default_claude_max_20x"), "Max 20x")
+        self.assertEqual(ai.claude_plan_name("max", "default_claude_max_20x"), "Max 20x")
+        self.assertEqual(ai.claude_plan_name("claude_max", None), "Max")
+        self.assertEqual(ai.claude_plan_name("claude_max", "default_claude_max_bogus"), "Max")
+        self.assertEqual(ai.claude_plan_name("claude_pro", "default_claude_max_5x"), "Pro")
+        self.assertIsNone(ai.claude_plan_name(None, "default_claude_max_5x"))
+
+        def fetch(state_account, **oauth):
+            login = self.make_login(**oauth)
+            (self.root / "claude" / ".claude.json").write_text(json.dumps({"oauthAccount": state_account}))
+            with mock.patch.object(ai, "http_get", lambda *_: (200, b'{"limits":[]}', {})):
+                return ai.ClaudeProvider(login).fetch()["plan"]
+
+        # Claude Code's state file first, then the login's own record.
+        self.assertEqual(fetch({"organizationType": "claude_max", "organizationRateLimitTier": "default_claude_max_5x"}),
+                         "Max 5x")
+        self.assertEqual(fetch({"organizationType": "claude_max"}, rateLimitTier="default_claude_max_20x"), "Max 20x")
+        self.assertEqual(fetch({}, rateLimitTier="default_claude_max_5x"), "Max 5x")
+        self.assertEqual(fetch({}), "Max")
 
     def test_default_dir_state_files(self):
         default = ai.ClaudeProvider(account())

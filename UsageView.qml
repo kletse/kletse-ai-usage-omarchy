@@ -109,6 +109,66 @@ QtObject {
     return t("paceRunsOut", "Runs out in ~%1 at this pace").arg(Model.durationText(pace.runsOutInSec))
   }
 
+  // MARK: Notifications (Model.alerts). The headline is plain text; the body is markup, so its
+  // text is escaped.
+
+  function alertHeadline(alert) {
+    var entry = accounts[alert.index] || {}
+    var name = String(entry.name || "")
+    return entry.group ? Model.format(t("alertHeadlineGroup", "%1 · %2"), [name, String(entry.group)]) : name
+  }
+
+  function alertBody(alert) {
+    if (alert.kind === "resetExpiring") {
+      return Model.escapeMarkup(Model.format(t("alertResetExpiring", "%1 expires unused in %2."),
+        [resetTitle(alert.credit), Model.untilText(alert.credit.expiresAt, nowMs)]))
+    }
+    var window = alert.window || {}
+    var label = String(window.label || "")
+    var text
+    if (alert.kind === "full") {
+      text = Model.format(t("alertFull", "%1 is used up."), [label])
+    } else if (alert.kind === "critical") {
+      text = Model.format(t("alertCritical", "%1 is at %2."), [label, Model.percentText(window.usedPercent)])
+    } else {
+      text = Model.format(t("alertPace", "%1 is at %2 and on pace to run out in about %3."),
+                          [label, Model.percentText(window.usedPercent), Model.durationText(alert.runsOutInSec)])
+    }
+    if (window.resetsAt) {
+      text += " " + (window.resetIsEstimate
+        ? Model.format(t("alertResetAround", "It resets around %1."), [formatDate(window.resetsAt, "d MMMM")])
+        : Model.format(t("alertResetIn", "It resets in %1."), [Model.untilText(window.resetsAt, nowMs)]))
+    }
+    return Model.escapeMarkup(text)
+  }
+
+  function alertGlyph(alert) {
+    return alert.kind === "resetExpiring" ? "󰦛" : (alert.kind === "pace" ? "󰊚" : "󰡴")
+  }
+
+  // MARK: Free resets (Model.availableResets)
+
+  // Within this long a reset's expiry is shown as a warning.
+  readonly property int resetSoonSec: 2 * 86400
+
+  function resetTitle(credit) {
+    return credit && credit.title ? String(credit.title) : t("resetCreditUntitled", "Reset")
+  }
+
+  function resetExpiryText(credit) {
+    if (!credit || credit.expiresAt === null) return t("resetCreditNoExpiry", "Expiry unknown")
+    return Model.format(t("resetCreditExpires", "Expires in %1"), [Model.untilText(credit.expiresAt, nowMs)])
+  }
+
+  function resetExpiryTooltip(credit) {
+    if (!credit || credit.expiresAt === null) return ""
+    return Model.format(t("resetCreditExpiresTooltip", "Expires %1"), [formatDate(credit.expiresAt, "dddd d MMMM, HH:mm")])
+  }
+
+  function resetExpiresSoon(credit) {
+    return !!credit && credit.expiresAt !== null && credit.expiresAt - nowMs / 1000 <= resetSoonSec
+  }
+
   function resetText(window) {
     if (!window || !window.resetsAt) return ""
     if (window.resetIsEstimate) return t("resetEstimate", "↻ ~%1").arg(formatDate(window.resetsAt, "d MMM"))

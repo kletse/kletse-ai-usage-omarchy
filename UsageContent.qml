@@ -14,7 +14,6 @@ Column {
   signal refreshRequested()
   signal editRequested()
   signal usageTypeRequested(string accountId, string usageType)
-  signal mascotTapped()
 
   readonly property color foreground: view ? view.foreground : "white"
   readonly property color dim: view ? view.dim : "gray"
@@ -64,9 +63,10 @@ Column {
       Behavior on width { NumberAnimation { duration: Style.duration(160); easing.type: Easing.OutCubic } }
     }
 
-    // The pace mark: a little taller than the track, so it reads on the fill and off it.
+    // The pace mark: a little taller than the track, so it reads on the fill and off it. Not at
+    // the very start of a window, where it would only mark the empty end.
     Rectangle {
-      visible: meter.expected >= 0
+      visible: meter.expected > 1
       width: Math.max(2, Style.space(2))
       height: track.height + Style.space(4)
       radius: width / 2
@@ -170,6 +170,52 @@ Column {
     }
   }
 
+  // A free limit reset the account holds (Codex), and when it expires: in the warning color
+  // when that is close, so it isn't wasted.
+  component ResetRow: Item {
+    id: resetRow
+    property var credit: ({})
+    readonly property bool soon: !!root.view && root.view.resetExpiresSoon(resetRow.credit)
+    implicitHeight: Math.max(resetIcon.implicitHeight, resetName.implicitHeight, resetExpiry.implicitHeight)
+
+    PlainText {
+      id: resetIcon
+      anchors.left: parent.left
+      anchors.verticalCenter: parent.verticalCenter
+      text: "󰦛"
+      color: root.dim
+      font.pixelSize: Style.font.bodySmall
+    }
+
+    PlainText {
+      id: resetName
+      anchors.left: resetIcon.right
+      anchors.leftMargin: Style.space(6)
+      anchors.right: resetExpiry.left
+      anchors.rightMargin: Style.space(8)
+      anchors.verticalCenter: parent.verticalCenter
+      text: root.view ? root.view.resetTitle(resetRow.credit) : ""
+      font.pixelSize: Style.font.bodySmall
+      elide: Text.ElideRight
+    }
+
+    PlainText {
+      id: resetExpiry
+      anchors.right: parent.right
+      anchors.verticalCenter: parent.verticalCenter
+      text: root.view ? root.view.resetExpiryText(resetRow.credit) : ""
+      color: resetRow.soon && root.view ? root.view.warningColor : root.dim
+      font.pixelSize: Style.font.bodySmall
+
+      HoverHandler { id: expiryHover }
+      PanelToolTip {
+        visible: expiryHover.hovered && text !== ""
+        text: root.view ? root.view.resetExpiryTooltip(resetRow.credit) : ""
+        fontFamily: root.fontFamily
+      }
+    }
+  }
+
   // Which allowance a Claude account shows in the bar, Session or Week. Click to switch.
   component UsageTypeChip: BorderSurface {
     id: chip
@@ -215,6 +261,7 @@ Column {
     property var entry: ({})
     readonly property var snapshot: entry.snapshot || null
     readonly property var windows: snapshot ? Model.toList(snapshot.windows) : []
+    readonly property var resets: root.view ? Model.availableResets(snapshot, root.view.nowMs) : []
     readonly property bool claude: entry.provider !== "codex"
 
     implicitHeight: cardColumn.implicitHeight + Style.space(12) * 2
@@ -311,6 +358,16 @@ Column {
         }
       }
 
+      Repeater {
+        model: card.resets
+
+        ResetRow {
+          required property var modelData
+          width: cardColumn.width
+          credit: modelData
+        }
+      }
+
       PlainText {
         visible: !!card.snapshot && card.windows.length === 0
         text: root.t("noLimits", "No limits reported")
@@ -343,44 +400,47 @@ Column {
     }
   }
 
-  PanelHero {
+  // The header: when usage was last updated, with refresh and edit at the end. The type follows
+  // PanelHero's meta line.
+  Item {
     width: parent.width
-    title: root.t("title", "AI Usage")
-    meta: root.view ? root.view.updatedText() : ""
-    foreground: root.foreground
-    fontFamily: root.fontFamily
-    iconComponent: Component {
-      Mascot {
-        width: implicitWidth
-        height: implicitHeight
-        figureHeight: Style.space(20)
-        bodyColor: !root.view || root.view.colorMascot ? (root.view ? root.view.claudeOrange : "#d97757") : root.foreground
-        fillEyes: !root.view || root.view.colorMascot
-        pose: root.view ? root.view.poseFor("hero", root.view.frameMs) : null
+    implicitHeight: Math.max(updatedLabel.implicitHeight, heroActions.implicitHeight)
 
-        TapHandler { onTapped: root.mascotTapped() }
-      }
+    PlainText {
+      id: updatedLabel
+      anchors.left: parent.left
+      anchors.right: heroActions.left
+      anchors.rightMargin: Style.space(12)
+      anchors.verticalCenter: parent.verticalCenter
+      text: (root.view ? root.view.updatedText() : "").toUpperCase()
+      color: Qt.darker(root.foreground, 1.4)
+      font.pixelSize: Style.font.caption
+      font.bold: true
+      font.letterSpacing: 1.2
+      elide: Text.ElideRight
     }
-    trailingControl: Component {
-      Row {
-        spacing: Style.space(4)
 
-        PanelActionButton {
-          iconText: "󰑐"
-          tooltipText: root.t("actionRefresh", "Refresh now (R)")
-          foreground: root.foreground
-          fontFamily: root.fontFamily
-          enabled: !root.view || !root.view.refreshing
-          onClicked: root.refreshRequested()
-        }
+    Row {
+      id: heroActions
+      anchors.right: parent.right
+      anchors.verticalCenter: parent.verticalCenter
+      spacing: Style.space(4)
 
-        PanelActionButton {
-          iconText: "󰏫"
-          tooltipText: root.t("actionEdit", "Edit accounts (E)")
-          foreground: root.foreground
-          fontFamily: root.fontFamily
-          onClicked: root.editRequested()
-        }
+      PanelActionButton {
+        iconText: "󰑐"
+        tooltipText: root.t("actionRefresh", "Refresh now (R)")
+        foreground: root.foreground
+        fontFamily: root.fontFamily
+        enabled: !root.view || !root.view.refreshing
+        onClicked: root.refreshRequested()
+      }
+
+      PanelActionButton {
+        iconText: "󰏫"
+        tooltipText: root.t("actionEdit", "Edit accounts (E)")
+        foreground: root.foreground
+        fontFamily: root.fontFamily
+        onClicked: root.editRequested()
       }
     }
   }

@@ -192,3 +192,70 @@ test("pace against an even rate", () => {
   assert.equal(Model.durationText(26 * hour + 60), "1d 2h");
   assert.equal(Model.durationText(90), "1m");
 });
+
+test("alerts: used up, 90%, and on pace to run out, once per window", () => {
+  const now = 1_800_000_000_000;
+  const hour = 3600;
+  const reset = (hours) => now / 1000 + hours * hour;
+  const week = 168;
+  const account = (id, windows, extra = {}) => ({ id, snapshot: { fetchedAt: now / 1000, windows, ...extra } });
+  const accounts = [
+    account("a", [
+      { label: "Session", usedPercent: 100, period: 5 * hour, resetsAt: reset(1) },
+      { label: "Week", usedPercent: 91, period: week * hour, resetsAt: reset(100) },
+      // Half used, a third of the week gone: on pace to run out.
+      { label: "Week · Fable", usedPercent: 60, period: week * hour, resetsAt: reset(112) },
+      // On pace to run out, but under half used, or a short window: quiet.
+      { label: "Week · Other", usedPercent: 45, period: week * hour, resetsAt: reset(140) },
+      { label: "5-hour", usedPercent: 80, period: 5 * hour, resetsAt: reset(4) },
+      { label: "Fine", usedPercent: 20, period: week * hour, resetsAt: reset(84) },
+    ]),
+    // A cached copy is old news.
+    account("b", [{ label: "Session", usedPercent: 100, period: 5 * hour, resetsAt: reset(1) }], { staleReason: "x" }),
+    { id: "c", snapshot: null },
+  ];
+  const found = Model.alerts(accounts, now);
+  assert.deepEqual(plain(found.map((alert) => [alert.window.label, alert.kind])),
+    [["Session", "full"], ["Week", "critical"], ["Week · Fable", "pace"]]);
+  // A stronger alert makes the milder ones for the same window moot.
+  assert.equal(found[0].covers.length, 3);
+  assert.equal(found[2].covers.length, 1);
+  assert.ok(found[2].runsOutInSec > 0 && found[2].runsOutInSec < 112 * hour);
+  assert.equal(found[0].expiresAtSec, reset(1));
+  // The same window keeps its keys when the reset wobbles by seconds; a new window doesn't.
+  const wobble = Model.alerts([account("a", [{ label: "Session", usedPercent: 100, period: 5 * hour, resetsAt: reset(1) + 20 }])], now);
+  assert.equal(wobble[0].key, found[0].key);
+  const next = Model.alerts([account("a", [{ label: "Session", usedPercent: 100, period: 5 * hour, resetsAt: reset(6) }])], now);
+  assert.notEqual(next[0].key, found[0].key);
+  // Sent keys are forgotten an hour after their window ends.
+  const sent = { old: reset(-2), live: reset(1), forever: null };
+  assert.deepEqual(plain(Object.keys(Model.pruneSent(sent, now)).sort()), ["forever", "live"]);
+});
+
+test("notification text: one-pass placeholders and escaped markup", () => {
+  assert.equal(Model.format("%1 is at %2.", ["Week %2", "91%"]), "Week %2 is at 91%.");
+  assert.equal(Model.format("%1 and %3", ["a"]), "a and %3");
+  assert.equal(Model.escapeMarkup('<img src="x"> & <b>'), '&lt;img src="x"&gt; &amp; &lt;b&gt;');
+});
+
+test("free resets: listed until they expire, and a warning the day before", () => {
+  const now = 1_800_000_000_000;
+  const hour = 3600;
+  const at = (hours) => now / 1000 + hours * hour;
+  const snapshot = { fetchedAt: now / 1000, windows: [], resetCredits: [
+    { title: "Full reset", expiresAt: at(20) },
+    { title: null, expiresAt: null },
+    { title: "Gone", expiresAt: at(-1) },
+    { title: "Later", expiresAt: at(300) },
+    "junk",
+  ] };
+  assert.deepEqual(plain(Model.availableResets(snapshot, now)),
+    [{ title: "Full reset", expiresAt: at(20) }, { title: "", expiresAt: null }, { title: "Later", expiresAt: at(300) }]);
+  assert.deepEqual(plain(Model.availableResets({ windows: [] }, now)), []);
+  assert.deepEqual(plain(Model.availableResets(null, now)), []);
+  // Only the one expiring within a day is worth a notification, and not from a cached copy.
+  const found = Model.alerts([{ id: "codex", snapshot }], now);
+  assert.deepEqual(plain(found.map((alert) => [alert.kind, alert.credit.title])), [["resetExpiring", "Full reset"]]);
+  assert.equal(found[0].expiresAtSec, at(20));
+  assert.equal(Model.alerts([{ id: "codex", snapshot: { ...snapshot, staleReason: "x" } }], now).length, 0);
+});
