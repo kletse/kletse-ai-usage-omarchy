@@ -10,7 +10,7 @@ and `/status` commands use, and writes the result to a status file the widget wa
     ai-usage show                                       print usage as text
     ai-usage accounts                                   list the configured accounts
     ai-usage add claude|codex DIR [--name N] [--group G] [--usage-type session|week]
-    ai-usage remove ACCOUNT                             ACCOUNT is a number from `accounts` or a name
+    ai-usage remove ACCOUNT                             ACCOUNT: a number from `accounts`, a name, or name|dir
     ai-usage usage-type ACCOUNT session|week            what a Claude account shows in the bar
     ai-usage sample                                     print made-up status JSON
     ai-usage paths                                      print the config and status file paths
@@ -216,6 +216,33 @@ def write_private(path, text):
     write_atomic(path, text, 0o600, 0o700)
 
 
+def write_user_file(path, text, default_mode=0o644):
+    """Writes a file the user owns, like accounts.json, atomically. A symlink (a dotfiles manager's,
+    say) is written through rather than replaced, and an existing file keeps its permissions."""
+    real = os.path.realpath(path)
+    try:
+        mode = os.stat(real).st_mode & 0o7777
+    except OSError:
+        mode = default_mode
+    write_atomic(real, text, mode)
+
+
+def lines_from_end(handle, chunk_size=64 * 1024):
+    """The lines of a file opened in binary mode, last first, reading back only as far as asked."""
+    handle.seek(0, os.SEEK_END)
+    position = handle.tell()
+    tail = b""
+    while position > 0:
+        step = min(chunk_size, position)
+        position -= step
+        handle.seek(position)
+        lines = (handle.read(step) + tail).split(b"\n")
+        # The first piece may continue in the chunk before this one.
+        tail = lines.pop(0)
+        yield from reversed(lines)
+    yield tail
+
+
 def money(minor, exponent, currency):
     amount = minor / (10 ** exponent)
     symbols = {"USD": "$", "EUR": "€", "GBP": "£", "JPY": "¥", "CNY": "¥", "INR": "₹", "KRW": "₩"}
@@ -303,17 +330,24 @@ def discovered_defaults(exists=None):
     return [account for account in candidates if exists(account.dir)]
 
 
-def account_row(account):
-    row = {"name": account.name, "provider": account.provider, "dir": account.dir}
-    if account.group:
-        row["group"] = account.group
-    if account.usage_type:
-        row["usageType"] = account.usage_type
+def new_row(name, provider, dir, group=None, usage_type=None):
+    """A config row with its keys in the README's order."""
+    row = {"name": name}
+    if group:
+        row["group"] = group
+    row.update(provider=provider, dir=dir)
+    if usage_type:
+        row["usageType"] = usage_type
     return row
 
 
+def account_row(account):
+    return new_row(account.name, account.provider, account.dir, account.group, account.usage_type)
+
+
 def dump_config(rows):
-    return json.dumps(rows, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+    """Keys keep the order they have, so a CLI edit doesn't reshuffle a hand-written file."""
+    return json.dumps(rows, indent=2, ensure_ascii=False) + "\n"
 
 
 def load_accounts(path=None):
@@ -321,7 +355,7 @@ def load_accounts(path=None):
     path = path or config_path()
     if not os.path.exists(path):
         defaults = discovered_defaults()
-        write_atomic(path, dump_config([account_row(account) for account in defaults]), 0o644)
+        write_user_file(path, dump_config([account_row(account) for account in defaults]))
         if not defaults:
             # JSON has no comments; keep the hint in an adjacent file.
             write_atomic(path + ".example", dump_config([
@@ -351,7 +385,7 @@ def save_rows(path, rows):
         if not str(row.get("name", "")).strip() or not str(row.get("dir", "")).strip():
             raise ConfigError("Each account needs a name and directory.")
     parse_accounts(rows)
-    write_atomic(path, dump_config(rows), 0o644)
+    write_user_file(path, dump_config(rows))
 
 
 # MARK: - Usage model
@@ -723,39 +757,46 @@ class CodexProvider:
         files.sort(key=lambda item: item[1], reverse=True)
         return files[:limit]
 
+    def newest_rate_limits(self, path):
+        """The last `rate_limits` entry in one session log, read from the end: logs run to many
+        megabytes, and the entry wanted is near the end."""
+        try:
+            with open(path, "rb") as handle:
+                for raw in lines_from_end(handle):
+                    if b'"rate_limits"' not in raw:
+                        continue
+                    try:
+                        entry = json.loads(raw.decode("utf-8", errors="replace"))
+                    except ValueError:
+                        continue
+                    payload = entry.get("payload") if isinstance(entry, dict) else None
+                    if isinstance(payload, dict) and isinstance(payload.get("rate_limits"), dict):
+                        return entry
+        except OSError:
+            pass
+        return None
+
     def session_log_snapshot(self, reason, auth=None):
         """Codex writes a `rate_limits` snapshot into its session logs after each turn. The newest
         log may be a session that hasn't finished a turn yet, so look at a few."""
         for path, modified in self.newest_session_files(5):
-            try:
-                with open(path, "r", encoding="utf-8", errors="replace") as handle:
-                    lines = handle.read().split("\n")
-            except OSError:
+            entry = self.newest_rate_limits(path)
+            if entry is None:
                 continue
-            for line in reversed(lines):
-                if '"rate_limits"' not in line:
+            limits = entry["payload"]["rate_limits"]
+            windows = []
+            for key in ("primary", "secondary"):
+                item = limits.get(key)
+                used = as_number(item.get("used_percent")) if isinstance(item, dict) else None
+                if used is None:
                     continue
-                try:
-                    entry = json.loads(line)
-                except ValueError:
-                    continue
-                payload = entry.get("payload") if isinstance(entry, dict) else None
-                limits = payload.get("rate_limits") if isinstance(payload, dict) else None
-                if not isinstance(limits, dict):
-                    continue
-                windows = []
-                for key in ("primary", "secondary"):
-                    item = limits.get(key)
-                    used = as_number(item.get("used_percent")) if isinstance(item, dict) else None
-                    if used is None:
-                        continue
-                    minutes = as_int(item.get("window_minutes"))
-                    windows.append(window(codex_label((minutes or 0) * 60), used, as_number(item.get("resets_at")),
-                                          period=float(minutes * 60) if minutes is not None else None))
-                plan = as_text(limits.get("plan_type")) or (auth or {}).get("plan")
-                fetched = parse_iso(entry.get("timestamp"))
-                return snapshot(windows, (auth or {}).get("email"), codex_plan_name(plan),
-                                fetched if fetched is not None else modified, reason)
+                minutes = as_int(item.get("window_minutes"))
+                windows.append(window(codex_label((minutes or 0) * 60), used, as_number(item.get("resets_at")),
+                                      period=float(minutes * 60) if minutes is not None else None))
+            plan = as_text(limits.get("plan_type")) or (auth or {}).get("plan")
+            fetched = parse_iso(entry.get("timestamp"))
+            return snapshot(windows, (auth or {}).get("email"), codex_plan_name(plan),
+                            fetched if fetched is not None else modified, reason)
         raise FetchError(reason)
 
 
@@ -1121,7 +1162,10 @@ def refresh(force=False, renew=True, fetch=None, now=None):
             checks = [result["nextCheck"] for result in renewal.values() if result["nextCheck"] is not None]
             status["nextCheck"] = min(checks) if checks else None
         else:
-            # The schedule and back-off stay for the next refresh that does renew.
+            # The back-off stays for the next refresh that does renew, which also works out the
+            # schedule again from the saved logins. Until then no renewal is due, so the widget
+            # mustn't wake for one.
+            status["nextCheck"] = None
             for account in claude:
                 entries[account.id]["renewalError"] = None
 
@@ -1299,11 +1343,16 @@ def render_text(status, now=None):
 
 
 def find_row(rows, key):
+    """An account by its number from `accounts`, its id (`name|dir`, as the status file and the
+    widget know it, which stays right when the file is reordered), or its name."""
     if re.fullmatch(r"\d+", key):
         index = int(key) - 1
         if 0 <= index < len(rows):
             return index
         raise SystemExit(f"ai-usage: there is no account {key}; see `ai-usage accounts`.")
+    by_id = [index for index, row in enumerate(rows) if f"{row.get('name')}|{row.get('dir')}" == key]
+    if by_id:
+        return by_id[0]
     matches = [index for index, row in enumerate(rows) if row.get("name") == key]
     if len(matches) == 1:
         return matches[0]
@@ -1340,14 +1389,10 @@ def command_accounts(_):
 
 def command_add(args):
     def change(rows):
-        row = {"name": args.name or capitalized(args.provider), "provider": args.provider, "dir": args.dir}
-        if args.group:
-            row["group"] = args.group
-        if args.usage_type:
-            if args.provider != "claude":
-                raise ConfigError("--usage-type only applies to Claude accounts.")
-            row["usageType"] = args.usage_type
-        rows.append(row)
+        if args.usage_type and args.provider != "claude":
+            raise ConfigError("--usage-type only applies to Claude accounts.")
+        rows.append(new_row(args.name or capitalized(args.provider), args.provider, args.dir, args.group,
+                            args.usage_type))
 
     if not os.path.isdir(expand_tilde(args.dir)):
         print(f"ai-usage: note: {args.dir} does not exist yet; sign in with that directory first.", file=sys.stderr)
@@ -1421,11 +1466,11 @@ def main(argv=None):
     sub.set_defaults(handler=command_add)
 
     sub = commands.add_parser("remove", help="remove an account")
-    sub.add_argument("account", help="its number from `ai-usage accounts`, or its name")
+    sub.add_argument("account", help="its number from `ai-usage accounts`, its name, or its id (name|dir)")
     sub.set_defaults(handler=command_remove)
 
     sub = commands.add_parser("usage-type", help="what a Claude account shows in the bar")
-    sub.add_argument("account", help="its number from `ai-usage accounts`, or its name")
+    sub.add_argument("account", help="its number from `ai-usage accounts`, its name, or its id (name|dir)")
     sub.add_argument("type", choices=USAGE_TYPES)
     sub.set_defaults(handler=command_usage_type)
 

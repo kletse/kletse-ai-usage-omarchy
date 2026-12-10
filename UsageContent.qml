@@ -13,7 +13,7 @@ Column {
 
   signal refreshRequested()
   signal editRequested()
-  signal usageTypeRequested(int index, string usageType)
+  signal usageTypeRequested(string accountId, string usageType)
   signal mascotTapped()
 
   readonly property color foreground: view ? view.foreground : "white"
@@ -138,7 +138,7 @@ Column {
   // Which allowance a Claude account shows in the bar, Session or Week. Click to switch.
   component UsageTypeChip: BorderSurface {
     id: chip
-    property int index: 0
+    property string accountId: ""
     property string usageType: "session"
     readonly property bool hot: chipMouse.containsMouse
     implicitWidth: chipText.implicitWidth + Style.space(10)
@@ -162,7 +162,7 @@ Column {
       anchors.fill: parent
       hoverEnabled: true
       cursorShape: Qt.PointingHandCursor
-      onClicked: root.usageTypeRequested(chip.index, chip.usageType === "week" ? "session" : "week")
+      onClicked: root.usageTypeRequested(chip.accountId, chip.usageType === "week" ? "session" : "week")
     }
 
     PanelToolTip {
@@ -178,7 +178,6 @@ Column {
   component AccountCard: Rectangle {
     id: card
     property var entry: ({})
-    property int index: 0
     readonly property var snapshot: entry.snapshot || null
     readonly property var windows: snapshot ? Model.toList(snapshot.windows) : []
     readonly property bool claude: entry.provider !== "codex"
@@ -235,7 +234,7 @@ Column {
           UsageTypeChip {
             visible: card.claude
             anchors.verticalCenter: parent.verticalCenter
-            index: card.index
+            accountId: String(card.entry.id || "")
             usageType: String(card.entry.usageType || "session")
           }
 
@@ -399,7 +398,6 @@ Column {
       AccountCard {
         width: parent.width
         entry: accountBlock.modelData
-        index: accountBlock.index
       }
     }
   }

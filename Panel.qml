@@ -119,9 +119,10 @@ Panel {
     if (parsed) status = parsed
   }
 
-  function setUsageType(index, type) {
-    if (editProc.running) return
-    editProc.command = ["python3", script, "usage-type", String(index + 1), type]
+  // By id (name|dir), not position, so a reordered accounts.json can't change the wrong one.
+  function setUsageType(accountId, type) {
+    if (editProc.running || !accountId) return
+    editProc.command = ["python3", script, "usage-type", accountId, type]
     editProc.running = true
   }
 
@@ -323,6 +324,9 @@ Panel {
 
   onOpenedChanged: if (opened) nowMs = Date.now()
 
+  // Refreshes while renewal is off clear its schedule; turned back on, a login may be due now.
+  onRenewClaudeChanged: if (renewClaude) refreshIfLeader(false)
+
   ShellIpc {
     target: root.ipcTarget
 
@@ -418,7 +422,7 @@ Panel {
           view: usageView
           onRefreshRequested: root.refresh(true)
           onEditRequested: root.editAccounts()
-          onUsageTypeRequested: function(index, usageType) { root.setUsageType(index, usageType) }
+          onUsageTypeRequested: function(accountId, usageType) { root.setUsageType(accountId, usageType) }
           onMascotTapped: root.play("", ["hero"])
         }
       }

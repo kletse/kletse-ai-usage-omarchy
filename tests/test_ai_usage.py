@@ -6,6 +6,7 @@ here. Nothing touches the network, real credentials, or the Claude CLI.
 
 import importlib.machinery
 import importlib.util
+import io
 import json
 import os
 import pathlib
@@ -189,6 +190,36 @@ class Codex(Sandbox):
         self.assertEqual(snap["fetchedAt"], ai.parse_iso("2026-01-02T00:00:00Z"))
         self.assertIsNotNone(snap["staleReason"])
 
+    def test_lines_from_end(self):
+        for text in [b"", b"one", b"a\nbb\n\nccc\n", b"\n\n", b"x" * 50 + b"\ny\n" + b"z" * 9]:
+            for chunk in (1, 2, 3, 7, 64):
+                handle = io.BytesIO(text)
+                self.assertEqual(list(ai.lines_from_end(handle, chunk)), list(reversed(text.split(b"\n"))),
+                                 (text, chunk))
+
+    def test_session_fallback_reads_only_the_end_of_a_long_log(self):
+        sessions = self.root / "codex" / "sessions" / "2026" / "01"
+        sessions.mkdir(parents=True)
+        early = '{"payload":{"rate_limits":{"primary":{"used_percent":1,"window_minutes":300}}}}'
+        late = '{"payload":{"rate_limits":{"primary":{"used_percent":64,"window_minutes":300}}}}'
+        filler = '{"payload":{"type":"response_item","text":"' + "x" * 1000 + '"}}'
+        path = sessions / "long.jsonl"
+        path.write_text("\n".join([early] + [filler] * 2000 + [late] + [filler] * 3) + "\n")
+        provider = ai.CodexProvider(account("Test", "codex", str(self.root / "codex")))
+        read = []
+        original = ai.lines_from_end
+
+        def counting(handle, chunk_size=64 * 1024):
+            for line in original(handle, chunk_size):
+                read.append(handle.tell())
+                yield line
+
+        with mock.patch.object(ai, "lines_from_end", counting):
+            snap = provider.session_log_snapshot("offline")
+        self.assertEqual([w["usedPercent"] for w in snap["windows"]], [64])
+        # Two megabytes of log, of which the last chunk was enough.
+        self.assertGreater(min(read), path.stat().st_size - 128 * 1024)
+
     def test_no_login_and_no_logs_fails_safely(self):
         with self.assertRaises(ai.FetchError) as caught:
             ai.CodexProvider(account("Test", "codex", str(self.root / "missing"))).fetch()
@@ -330,6 +361,58 @@ class Config(Sandbox):
         self.assertEqual(rows, [{"name": "Codex", "provider": "codex", "dir": "~/.codex-work", "group": "Work"}])
         with self.assertRaises(SystemExit):
             ai.main(["usage-type", "1", "week"])
+
+    def test_cli_edits_write_through_a_symlink_and_keep_its_mode(self):
+        target = self.root / "dotfiles" / "accounts.json"
+        target.parent.mkdir()
+        target.write_text(json.dumps([{"name": "Claude", "provider": "claude", "dir": "~/.claude"}]))
+        target.chmod(0o600)
+        link = pathlib.Path(ai.config_path())
+        link.parent.mkdir(parents=True)
+        link.symlink_to(target)
+        ai.main(["usage-type", "1", "week"])
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(os.readlink(link), str(target))
+        self.assertEqual(json.loads(target.read_text())[0]["usageType"], "week")
+        self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+
+    def test_first_run_fills_in_a_dangling_symlink(self):
+        target = self.root / "dotfiles" / "accounts.json"
+        link = pathlib.Path(ai.config_path())
+        link.parent.mkdir(parents=True)
+        link.symlink_to(target)
+        with mock.patch.object(ai, "discovered_defaults", return_value=[account()]):
+            ai.load_accounts()
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(json.loads(target.read_text()), [{"name": "Claude", "provider": "claude", "dir": "~/.claude"}])
+        self.assertEqual(target.stat().st_mode & 0o777, 0o644)
+
+    def test_cli_edits_keep_the_files_key_order(self):
+        path = pathlib.Path(ai.config_path())
+        path.parent.mkdir(parents=True)
+        path.write_text('[{"name": "Claude", "group": "Work", "provider": "claude", "dir": "~/.claude-work"}]')
+        with mock.patch("sys.stdout"):
+            ai.main(["usage-type", "1", "week"])
+            ai.main(["add", "claude", "~/.claude", "--group", "Personal", "--usage-type", "week"])
+        rows = json.loads(path.read_text())
+        self.assertEqual([list(row) for row in rows], [["name", "group", "provider", "dir", "usageType"]] * 2)
+
+    def test_accounts_are_found_by_id_whatever_their_order(self):
+        rows = [{"name": "Claude", "group": "Work", "provider": "claude", "dir": "~/.claude-work"},
+                {"name": "Claude", "group": "Personal", "provider": "claude", "dir": "~/.claude"}]
+        self.write_config(rows)
+        ai.main(["usage-type", "Claude|~/.claude", "week"])
+        saved = json.loads(pathlib.Path(ai.config_path()).read_text())
+        self.assertEqual([row.get("usageType") for row in saved], [None, "week"])
+        self.write_config(list(reversed(rows)))
+        ai.main(["usage-type", "Claude|~/.claude-work", "week"])
+        saved = json.loads(pathlib.Path(ai.config_path()).read_text())
+        self.assertEqual([(row["dir"], row.get("usageType")) for row in saved],
+                         [("~/.claude", None), ("~/.claude-work", "week")])
+        with self.assertRaises(SystemExit):
+            ai.main(["usage-type", "Claude|~/.claude-gone", "week"])
+        with self.assertRaises(SystemExit):
+            ai.main(["usage-type", "Claude", "week"])
 
 
 class Refresh(Sandbox):
@@ -600,17 +683,22 @@ class ReviewRegressions(Sandbox):
         ai.refresh(fetch=fetch, now=2_000_000_000 - 3600, renew=False)
         self.assertEqual(fetch.call_count, 2)
 
-    def test_no_renew_keeps_the_schedule_and_back_off(self):
+    def test_no_renew_keeps_the_back_off_but_wakes_nobody(self):
         start = 1_800_000_000.0
         self.refresh(start, mock.Mock(return_value=ai.snapshot([], fetched_at=start)))
         saved = ai.load_status()
         self.assertTrue(saved["renewal"])
+        self.assertIsNotNone(saved["nextCheck"])
         ai.refresh(fetch=mock.Mock(return_value=ai.snapshot([], fetched_at=start)), now=start + 5, renew=False,
                    force=True)
         after = ai.load_status()
         self.assertEqual(after["renewal"], saved["renewal"])
-        self.assertEqual(after["nextCheck"], saved["nextCheck"])
+        # A deadline nothing will act on would only wake the widget for a refresh that can't renew.
+        self.assertIsNone(after["nextCheck"])
         self.assertIsNone(after["accounts"][0]["error"])
+        # Renewing again works the schedule out afresh, with the back-off still in force.
+        again = self.refresh(start + 10, mock.Mock(return_value=ai.snapshot([], fetched_at=start)))
+        self.assertEqual(again["nextCheck"], saved["renewal"]["/a"]["retryAt"])
 
     def test_a_damaged_status_file_heals(self):
         path = pathlib.Path(ai.status_path())
