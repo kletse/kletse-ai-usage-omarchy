@@ -139,6 +139,19 @@ function changedClaudeSegments(previous, next) {
   return out
 }
 
+// The usage type every account shows ("session" or "week"), or "" when they differ or there
+// are none. An account without one shows its session.
+function commonUsageType(accounts) {
+  var list = toList(accounts)
+  var common = ""
+  for (var i = 0; i < list.length; i++) {
+    var type = (list[i] || {}).usageType === "week" ? "week" : "session"
+    if (common && common !== type) return ""
+    common = type
+  }
+  return common
+}
+
 // Whether the group header goes above account `index`.
 function startsGroup(accounts, index) {
   var entry = accounts[index] || {}
@@ -192,71 +205,6 @@ function availableResets(snapshot, nowMs) {
     var known = credit.expiresAt !== null && credit.expiresAt !== undefined && isFinite(expires) && expires > 0
     if (known && expires * 1000 <= nowMs) continue
     out.push({ title: credit.title ? String(credit.title) : "", expiresAt: known ? expires : null })
-  }
-  return out
-}
-
-// A reset is about to go to waste within this long.
-var RESET_EXPIRY_WARNING_SEC = 24 * 3600
-
-// A notification's body is markup; account names and limit labels are text.
-function escapeMarkup(text) {
-  return String(text || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
-}
-
-var ALERT_RANK = { pace: 1, critical: 2, full: 3 }
-
-// What is worth a notification in fresh usage (a cached copy is old news): a limit used up, one
-// at 90% or more, and a weekly or longer one at least half used that is on pace to run out
-// before it resets; and a free reset that expires unused within a day. Each has a key naming the
-// account, the limit and its window (or the reset), so it is sent once; `covers` also holds the
-// keys of the milder alerts it makes moot.
-function alerts(accounts, nowMs) {
-  var out = []
-  var list = toList(accounts)
-  for (var i = 0; i < list.length; i++) {
-    var entry = list[i] || {}
-    var snapshot = entry.snapshot
-    if (!snapshot || snapshot.staleReason) continue
-    var windows = toList(snapshot.windows)
-    for (var j = 0; j < windows.length; j++) {
-      var window = windows[j] || {}
-      var used = clampPercent(window.usedPercent)
-      var kind = used >= 100 ? "full" : (used >= 90 ? "critical" : "")
-      var pacing = pace(window, nowMs)
-      if (!kind && used >= 50 && Number(window.period) >= 86400 && pacing && pacing.runsOutInSec !== null) kind = "pace"
-      if (!kind) continue
-      var reset = Number(window.resetsAt) > 0 ? Number(window.resetsAt) : null
-      // Rounded, so a reset time that wobbles by seconds between fetches is still one window.
-      var base = String(entry.id || i) + "|" + String(window.label || "") + "|"
-        + (reset === null ? "-" : Math.round(reset / 600))
-      var covers = []
-      for (var other in ALERT_RANK) {
-        if (ALERT_RANK[other] <= ALERT_RANK[kind]) covers.push(base + "|" + other)
-      }
-      out.push({ key: base + "|" + kind, covers: covers, kind: kind, index: i, window: window,
-                 expiresAtSec: reset, runsOutInSec: pacing ? pacing.runsOutInSec : null })
-    }
-    // A free reset that will expire unused within a day.
-    var resets = availableResets(snapshot, nowMs)
-    for (var r = 0; r < resets.length; r++) {
-      var expires = resets[r].expiresAt
-      if (expires === null || expires - nowMs / 1000 > RESET_EXPIRY_WARNING_SEC) continue
-      var resetKey = String(entry.id || i) + "|reset|" + Math.round(expires / 600)
-      out.push({ key: resetKey, covers: [resetKey], kind: "resetExpiring", index: i, window: null, credit: resets[r],
-                 expiresAtSec: expires, runsOutInSec: null })
-    }
-  }
-  return out
-}
-
-// Alert keys already sent (key -> the window's reset, or null), less those whose window ended
-// more than an hour ago.
-function pruneSent(sent, nowMs) {
-  var out = {}
-  for (var key in sent) {
-    var until = sent[key]
-    if (until === null || until === undefined || Number(until) * 1000 + 3600000 > nowMs) out[key] = until
   }
   return out
 }

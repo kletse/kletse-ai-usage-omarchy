@@ -119,9 +119,29 @@ class Headlines(unittest.TestCase):
             claude.usage_type = "week"
             self.assertEqual(ai.headline_window(snap, claude)["usedPercent"], 1)
             self.assertEqual(ai.menu_text(snap, claude), "1%")
-            codex = account("Codex", "codex", "~/.codex", usage_type="week")
-            self.assertEqual(ai.headline_window(snap, codex)["usedPercent"], 6)
-            self.assertEqual(ai.menu_text(snap, codex), "6%")
+
+    def test_codex_follows_the_usage_type(self):
+        usage = {"rate_limit": {"primary_window": {"used_percent": 12, "limit_window_seconds": 18000},
+                                "secondary_window": {"used_percent": 38, "limit_window_seconds": 604800}},
+                 "additional_rate_limits": [{"limit_name": "Spark", "rate_limit": {
+                     "primary_window": {"used_percent": 70, "limit_window_seconds": 18000},
+                     "secondary_window": {"used_percent": 90, "limit_window_seconds": 604800}}}]}
+        snap = ai.snapshot(ai.codex_windows(usage))
+        self.assertEqual([w["kind"] for w in snap["windows"]], ["session", "week", None, "scopedWeek"])
+        codex = account("Codex", "codex", "~/.codex")
+        self.assertEqual(ai.menu_text(snap, codex), "12%")
+        codex.usage_type = "week"
+        self.assertEqual(ai.menu_text(snap, codex), "38%")
+        # A status written before Codex limits had kinds; and a free plan with only a weekly limit.
+        old = ai.snapshot([ai.window("5-hour", 12, period=18000), ai.window("Week", 38, period=604800)])
+        self.assertEqual(ai.menu_text(old, codex), "38%")
+        weekly_only = ai.snapshot(ai.codex_windows({"rate_limit": {
+            "primary_window": {"used_percent": 20, "limit_window_seconds": 604800}}}))
+        self.assertEqual(ai.menu_text(weekly_only, codex), "20%")
+        codex.usage_type = "session"
+        self.assertEqual(ai.menu_text(weekly_only, codex), "20%")
+        codex.usage_type = "week"
+        self.assertEqual(ai.menu_text(ai.snapshot([ai.window("5-hour", 12, period=18000, kind="session")]), codex), "–")
 
     def test_missing_weekly_allowance_does_not_show_another_limit(self):
         claude = account(usage_type="week")
@@ -422,9 +442,9 @@ class Config(Sandbox):
     def test_usage_type_decoding(self):
         for raw, expected in [("week", "week"), ("Week", "week"), ("weekly", "session"), ("SESSION", "session")]:
             parsed = ai.parse_accounts([{"name": "Claude", "provider": "claude", "dir": "~/.claude", "usageType": raw}])
-            self.assertEqual(parsed[0].claude_usage_type, expected)
+            self.assertEqual(parsed[0].shows, expected)
         legacy = ai.parse_accounts([{"name": "Claude", "provider": "claude", "dir": "~/.claude"}])[0]
-        self.assertEqual(legacy.claude_usage_type, "session")
+        self.assertEqual(legacy.shows, "session")
 
     def test_first_run_writes_defaults(self):
         with mock.patch.object(ai, "discovered_defaults", return_value=[]):
@@ -447,8 +467,20 @@ class Config(Sandbox):
             ai.main(["remove", "1"])
         rows = json.loads(pathlib.Path(ai.config_path()).read_text())
         self.assertEqual(rows, [{"name": "Codex", "provider": "codex", "dir": "~/.codex-work", "group": "Work"}])
-        with self.assertRaises(SystemExit):
-            ai.main(["usage-type", "1", "week"])
+        ai.main(["usage-type", "1", "week"])
+        self.assertEqual(json.loads(pathlib.Path(ai.config_path()).read_text())[0]["usageType"], "week")
+        for bad in (["1", "weekly"], ["1", "2", "week"], ["9", "week"]):
+            with self.assertRaises(SystemExit):
+                ai.main(["usage-type", *bad])
+
+    def test_usage_type_without_an_account_switches_every_one(self):
+        self.write_config([{"name": "Claude", "provider": "claude", "dir": "~/.claude", "usageType": "session"},
+                           {"name": "Codex", "provider": "codex", "dir": "~/.codex"}])
+        ai.main(["usage-type", "week"])
+        rows = json.loads(pathlib.Path(ai.config_path()).read_text())
+        self.assertEqual([row["usageType"] for row in rows], ["week", "week"])
+        status = json.loads(pathlib.Path(ai.status_path()).read_text())
+        self.assertEqual([entry["usageType"] for entry in status["accounts"]], ["week", "week"])
 
     def test_cli_edits_write_through_a_symlink_and_keep_its_mode(self):
         target = self.root / "dotfiles" / "accounts.json"

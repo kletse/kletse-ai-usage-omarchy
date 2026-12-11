@@ -49,6 +49,7 @@ RENEWAL_LEAD_SECONDS = 4 * 60
 RENEWAL_TIMEOUT_SECONDS = 30
 
 SESSION_SECONDS = 5 * 3600
+DAY_SECONDS = 86400
 WEEK_SECONDS = 7 * 86400
 MONTH_SECONDS = 30 * 86400
 
@@ -276,14 +277,13 @@ class Account:
         return expand_tilde(self.dir)
 
     @property
-    def claude_usage_type(self):
+    def shows(self):
+        """What the bar shows for this account: `session` (the default) or `week`."""
         return self.usage_type or "session"
 
     def to_status(self):
-        entry = {"id": self.id, "name": self.name, "group": self.group, "provider": self.provider, "dir": self.dir}
-        if self.provider == "claude":
-            entry["usageType"] = self.claude_usage_type
-        return entry
+        return {"id": self.id, "name": self.name, "group": self.group, "provider": self.provider, "dir": self.dir,
+                "usageType": self.shows}
 
 
 class ConfigError(Exception):
@@ -422,17 +422,24 @@ def shortest_window(windows):
 
 
 def headline_window(snap, account):
-    """Claude's chosen allowance, by kind, never another limit standing in for a missing one."""
+    """The account's chosen allowance, session or week. Claude's is found by kind, never another
+    limit standing in for a missing one. Codex's session is its shortest limit (a free plan may
+    only have a weekly one), and its week the first limit of a day or longer that isn't per-model
+    (a status written before Codex limits had kinds has none)."""
     if not snap:
         return None
     windows = snap.get("windows") or []
-    if account.provider != "claude":
-        return shortest_window(windows)
 
     def first(kind):
         return next((item for item in windows if item.get("kind") == kind), None)
 
-    if account.claude_usage_type == "week":
+    if account.provider != "claude":
+        if account.shows != "week":
+            return shortest_window(windows)
+        return first("week") or next((item for item in windows if item.get("kind") is None
+                                      and (item.get("period") or 0) >= DAY_SECONDS), None)
+
+    if account.shows == "week":
         return first("week")
     # Plans that only report a monthly spend cap (e.g. Enterprise) headline that cap.
     return first("session") or first("spend")
@@ -673,6 +680,16 @@ def codex_label(seconds):
     return "Limit"
 
 
+def codex_kind(seconds, prefix=None):
+    """A limit of a day or longer is the week (`scopedWeek` for a per-model one); shorter, the
+    session. Per-model short limits get no kind, so they never stand in for the account's own."""
+    if seconds is None:
+        return None
+    if seconds >= DAY_SECONDS:
+        return "scopedWeek" if prefix else "week"
+    return None if prefix else "session"
+
+
 def codex_plan_name(raw):
     if raw is None:
         return None
@@ -694,7 +711,8 @@ def codex_rate_windows(limit, prefix=None):
         label = codex_label(seconds or 0)
         reset = as_number(item.get("reset_at"))
         result.append(window(f"{label} · {prefix}" if prefix else label, used, reset,
-                             period=float(seconds) if seconds is not None else None))
+                             period=float(seconds) if seconds is not None else None,
+                             kind=codex_kind(seconds, prefix)))
     return result
 
 
@@ -846,7 +864,8 @@ class CodexProvider:
                     continue
                 minutes = as_int(item.get("window_minutes"))
                 windows.append(window(codex_label((minutes or 0) * 60), used, as_number(item.get("resets_at")),
-                                      period=float(minutes * 60) if minutes is not None else None))
+                                      period=float(minutes * 60) if minutes is not None else None,
+                                      kind=codex_kind(minutes * 60 if minutes is not None else None)))
             plan = as_text(limits.get("plan_type")) or (auth or {}).get("plan")
             fetched = parse_iso(entry.get("timestamp"))
             return snapshot(windows, (auth or {}).get("email"), codex_plan_name(plan),
@@ -1458,15 +1477,12 @@ def command_accounts(_):
     if not accounts:
         print(f"No accounts in {tilde(config_path())}. Add one with `ai-usage add claude ~/.claude`.")
     for index, account in enumerate(accounts, 1):
-        extra = f", shows {account.claude_usage_type}" if account.provider == "claude" else ""
         group = f" [{account.group}]" if account.group else ""
-        print(f"{index}. {account.name}{group}: {account.provider} in {account.dir}{extra}")
+        print(f"{index}. {account.name}{group}: {account.provider} in {account.dir}, shows {account.shows}")
 
 
 def command_add(args):
     def change(rows):
-        if args.usage_type and args.provider != "claude":
-            raise ConfigError("--usage-type only applies to Claude accounts.")
         rows.append(new_row(args.name or capitalized(args.provider), args.provider, args.dir, args.group,
                             args.usage_type))
 
@@ -1482,11 +1498,14 @@ def command_remove(args):
 
 
 def command_usage_type(args):
+    """`usage-type week` switches every account; `usage-type <account> week` only that one."""
+    if len(args.values) > 2 or args.values[-1] not in USAGE_TYPES:
+        raise SystemExit(f"ai-usage: usage-type takes [account] {{{','.join(USAGE_TYPES)}}}")
+    account, kind = (args.values[0] if len(args.values) == 2 else None), args.values[-1]
+
     def change(rows):
-        row = rows[find_row(rows, args.account)]
-        if row.get("provider") != "claude":
-            raise ConfigError("Only Claude accounts have a usage type.")
-        row["usageType"] = args.type
+        for row in ([rows[find_row(rows, account)]] if account is not None else rows):
+            row["usageType"] = kind
 
     edit_config(change)
 
@@ -1538,16 +1557,18 @@ def main(argv=None):
     sub.add_argument("dir", help="the login's CLAUDE_CONFIG_DIR or CODEX_HOME, e.g. ~/.claude-work")
     sub.add_argument("--name", help="shown in the panel (default: Claude or Codex)")
     sub.add_argument("--group", help="accounts in a group sit together, e.g. Work")
-    sub.add_argument("--usage-type", choices=USAGE_TYPES, help="Claude only: what the bar shows")
+    sub.add_argument("--usage-type", choices=USAGE_TYPES, help="what the bar shows: session (default) or week")
     sub.set_defaults(handler=command_add)
 
     sub = commands.add_parser("remove", help="remove an account")
     sub.add_argument("account", help="its number from `ai-usage accounts`, its name, or its id (name|dir)")
     sub.set_defaults(handler=command_remove)
 
-    sub = commands.add_parser("usage-type", help="what a Claude account shows in the bar")
-    sub.add_argument("account", help="its number from `ai-usage accounts`, its name, or its id (name|dir)")
-    sub.add_argument("type", choices=USAGE_TYPES)
+    sub = commands.add_parser("usage-type", help="what the bar shows: session or week, for every account or one",
+                              usage="ai-usage usage-type [account] {session,week}")
+    sub.add_argument("values", nargs="+", metavar="[account] type",
+                     help="the account (its number from `ai-usage accounts`, its name, or its id name|dir), "
+                          "left out for every account; then session or week")
     sub.set_defaults(handler=command_usage_type)
 
     commands.add_parser("sample", help="print made-up status JSON").set_defaults(handler=command_sample)

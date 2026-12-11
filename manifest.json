@@ -28,8 +28,7 @@
       "refreshIntervalSec": 300,
       "colorMascot": true,
       "animations": true,
-      "renewClaude": true,
-      "notifications": false
+      "renewClaude": true
     },
     "schema": [
       {
@@ -58,12 +57,6 @@
         "type": "boolean",
         "label": "Renew Claude logins shortly before their access tokens expire",
         "defaultValue": true
-      },
-      {
-        "key": "notifications",
-        "type": "boolean",
-        "label": "Notify at 90%, when a limit is used up, and when a weekly limit is on pace to run out",
-        "defaultValue": false
       }
     ]
   }

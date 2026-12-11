@@ -15,9 +15,9 @@ so there's nothing to sign in to.
 
 ## Features
 
-- **One number per account in the bar:** Claude's session or overall weekly usage (your choice,
-  defaulting to Session), or Codex's shortest-period limit, with a provider icon as tall as the
-  numbers and a dot between groups of accounts.
+- **One number per account in the bar:** each account's session or overall weekly usage (your
+  choice, defaulting to Session), with a provider icon as tall as the numbers and a dot between
+  groups of accounts.
 - **Every limit in the panel**, with the time until it resets:
   - **Claude:** 5-hour session, weekly, per-model weekly (e.g. Fable), and the monthly spend cap on
     Enterprise plans.
@@ -25,9 +25,6 @@ so there's nothing to sign in to.
     and when each expires (in yellow when that is within two days).
 - **Colour-coded** in your theme's own colours: meters and the bar's numbers turn yellow at 75% and
   red at 90%. A number in the bar fades while it is a cached copy or its last fetch failed.
-- **Notifications**, when you turn them on: at 90%, when a limit is used up, when a weekly limit
-  is on pace to run out before it resets, and when a free Codex reset is about to expire unused.
-  See [Notifications](#notifications).
 - **Pace:** each meter marks where an even pace would be by now, and says when the limit runs out
   if you keep going at the current rate and that comes before it resets.
 - **An animated mascot:** each Claude mascot plays one of 35 little animations when its usage
@@ -64,11 +61,13 @@ after a `git pull` run `omarchy restart shell` to load the new version.
 ## Using it
 
 - **Left click** opens the panel; **right or middle click** refreshes.
-- In the panel, **R** refreshes, **E** opens `accounts.json` in your editor, and **Esc** closes it.
-  The arrow keys scroll when there are more accounts than fit.
-- On a Claude account, the **SESSION / WEEK** chip chooses what the bar shows for it: the 5-hour
-  session or the overall weekly allowance (not a per-model limit). All limits stay in the panel. If
-  weekly usage isn't reported, Week shows a dash.
+- In the panel, **R** refreshes, **E** opens `accounts.json` in your editor, **S** and **W** switch
+  between Session and Week, and **Esc** closes it. The arrow keys scroll when there are more
+  accounts than fit.
+- The **SESSION / WEEK** switch at the top of the panel chooses what the bar shows for every
+  account: the 5-hour session or the overall weekly allowance (never a per-model limit). All limits
+  stay in the panel. If an account doesn't report weekly usage, Week shows a dash for it; a Codex
+  plan with only a weekly limit shows that under Session too.
 - Hovering a reset time shows the exact date; hovering a percentage explains the pace mark;
   hovering the bar lists every account's number.
 - `omarchy-shell ward.ai-usage toggle`, `open`, `close` and `refresh` work from keybindings and
@@ -92,7 +91,8 @@ works on both. Edit it with **E** in the panel, by hand, or with the CLI:
 ai-usage add claude ~/.claude-work --group Work
 ai-usage add codex ~/.codex-work --group Work
 ai-usage accounts                     # numbered list
-ai-usage usage-type 1 week            # what account 1 shows in the bar
+ai-usage usage-type week              # what the bar shows for every account
+ai-usage usage-type 1 session         # or only for account 1
 ai-usage remove 2
 ```
 
@@ -113,7 +113,7 @@ Changes apply at once: the widget watches the file, and a new account is fetched
 | `provider` | `claude` or `codex`. |
 | `dir` | That login's `CLAUDE_CONFIG_DIR` or `CODEX_HOME`. Use `~/.claude` / `~/.codex` for the default login. |
 | `group` | Optional. Accounts in a group are shown together under a header, with a dot between groups in the bar. |
-| `usageType` | Optional, Claude only. `session` (default) or `week` for the bar and the panel headline. |
+| `usageType` | Optional. `session` (default) or `week` for the bar and the panel headline. The panel's switch sets it on every account. |
 | `keychainService` | macOS only; kept, but unused on Linux, where Claude Code keeps its login in a file. |
 | `short` | Optional legacy label; reserved for compatibility. |
 
@@ -141,24 +141,6 @@ omarchy bar set ward.ai-usage colorMascot false --json
 | `colorMascot` | `true` | The Claude mascot in its orange; `false` draws it in the bar's text colour. |
 | `animations` | `true` | Mascots animate when usage changes and now and then. |
 | `renewClaude` | `true` | Renew Claude logins shortly before their access tokens expire. |
-| `notifications` | `false` | Notify when a limit nears or reaches its end; see [Notifications](#notifications). |
-
-## Notifications
-
-Turn them on with `omarchy bar set ward.ai-usage notifications true --json`. You get one when:
-
-- a limit reaches **90%**, and again when it is **used up**, with the time until it resets;
-- a weekly or monthly limit that is at least half used is **on pace to run out** before it resets;
-- a free Codex reset will **expire unused** within a day.
-
-Each is sent once per limit and window, so a new week can warn you again. Notifications come only
-from fresh usage, never from a cached copy, and the first update after the shell starts only takes
-note of what is already true, so a restart doesn't repeat them. Clicking one opens the panel.
-
-```sh
-omarchy-shell ward.ai-usage alerts             # what would be notified right now
-omarchy-shell ward.ai-usage testNotification   # send a test one
-```
 
 ## The mascot
 

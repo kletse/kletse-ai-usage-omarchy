@@ -13,7 +13,8 @@ Column {
 
   signal refreshRequested()
   signal editRequested()
-  signal usageTypeRequested(string accountId, string usageType)
+  // Every account at once: "session" or "week".
+  signal usageTypeRequested(string usageType)
 
   readonly property color foreground: view ? view.foreground : "white"
   readonly property color dim: view ? view.dim : "gray"
@@ -216,42 +217,41 @@ Column {
     }
   }
 
-  // Which allowance a Claude account shows in the bar, Session or Week. Click to switch.
-  component UsageTypeChip: BorderSurface {
-    id: chip
-    property string accountId: ""
+  // One side of the Session / Week switch: the chosen side is filled.
+  component UsageTypeSegment: Rectangle {
+    id: segment
     property string usageType: "session"
-    readonly property bool hot: chipMouse.containsMouse
-    implicitWidth: chipText.implicitWidth + Style.space(10)
-    implicitHeight: chipText.implicitHeight + Style.space(4)
-    radius: Style.cornerRadius
-    color: hot ? Style.hoverFillFor(root.foreground, Commons.Color.accent) : "transparent"
-    borderSpec: Border.controlSpec(hot ? "hover-cursor" : "normal", root.foreground, Commons.Color.accent)
+    property string label: ""
+    property string tooltip: ""
+    readonly property bool selected: !!root.view && root.view.usageType === segment.usageType
+    readonly property bool hot: segmentMouse.containsMouse && !selected
+    implicitWidth: segmentText.implicitWidth + Style.space(14)
+    radius: Math.max(0, Style.cornerRadius - Style.space(2))
+    color: selected ? Style.selectedFillFor(root.foreground, Commons.Color.accent)
+      : (hot ? Style.hoverFillFor(root.foreground, Commons.Color.accent) : "transparent")
 
     PlainText {
-      id: chipText
+      id: segmentText
       anchors.centerIn: parent
-      text: (chip.usageType === "week" ? root.t("usageTypeWeek", "Week") : root.t("usageTypeSession", "Session")).toUpperCase()
-      color: chip.hot ? root.foreground : root.dim
+      text: segment.label.toUpperCase()
+      color: segment.selected || segment.hot ? root.foreground : root.dim
       font.pixelSize: Style.font.caption
       font.bold: true
       font.letterSpacing: 0.8
     }
 
     MouseArea {
-      id: chipMouse
+      id: segmentMouse
       anchors.fill: parent
       hoverEnabled: true
-      cursorShape: Qt.PointingHandCursor
-      onClicked: root.usageTypeRequested(chip.accountId, chip.usageType === "week" ? "session" : "week")
+      cursorShape: segment.selected ? Qt.ArrowCursor : Qt.PointingHandCursor
+      onClicked: if (!segment.selected) root.usageTypeRequested(segment.usageType)
     }
 
     PanelToolTip {
-      visible: chipMouse.containsMouse
+      visible: segmentMouse.containsMouse
       implicitWidth: Math.min(implicitContentWidth + leftPadding + rightPadding, Style.space(300))
-      text: chip.usageType === "week"
-        ? root.t("usageTypeWeekTooltip", "The bar shows this account's overall weekly usage. Click to show the 5-hour session instead.")
-        : root.t("usageTypeSessionTooltip", "The bar shows this account's 5-hour session. Click to show the overall weekly usage instead.")
+      text: segment.tooltip
       fontFamily: root.fontFamily
     }
   }
@@ -312,13 +312,6 @@ Column {
           anchors.right: parent.right
           anchors.verticalCenter: parent.verticalCenter
           spacing: Style.space(8)
-
-          UsageTypeChip {
-            visible: card.claude
-            anchors.verticalCenter: parent.verticalCenter
-            accountId: String(card.entry.id || "")
-            usageType: String(card.entry.usageType || "session")
-          }
 
           PlainText {
             id: headlineText
@@ -400,16 +393,16 @@ Column {
     }
   }
 
-  // The header: when usage was last updated, with refresh and edit at the end. The type follows
-  // PanelHero's meta line.
+  // The header: when usage was last updated, then the Session / Week switch for what the bar
+  // shows, and refresh and edit at the end. The type follows PanelHero's meta line.
   Item {
     width: parent.width
-    implicitHeight: Math.max(updatedLabel.implicitHeight, heroActions.implicitHeight)
+    implicitHeight: Math.max(updatedLabel.implicitHeight, usageTypeSwitch.implicitHeight, heroActions.implicitHeight)
 
     PlainText {
       id: updatedLabel
       anchors.left: parent.left
-      anchors.right: heroActions.left
+      anchors.right: usageTypeSwitch.left
       anchors.rightMargin: Style.space(12)
       anchors.verticalCenter: parent.verticalCenter
       text: (root.view ? root.view.updatedText() : "").toUpperCase()
@@ -418,6 +411,41 @@ Column {
       font.bold: true
       font.letterSpacing: 1.2
       elide: Text.ElideRight
+    }
+
+    // One outline around both sides, as tall as the action buttons. Neither side is lit while
+    // accounts disagree (hand-edited); either sets them all.
+    BorderSurface {
+      id: usageTypeSwitch
+      visible: !!root.view && root.view.accounts.length > 0
+      anchors.right: heroActions.left
+      anchors.rightMargin: Style.space(8)
+      anchors.verticalCenter: parent.verticalCenter
+      implicitWidth: switchRow.implicitWidth + Style.space(2) * 2
+      implicitHeight: Style.space(22)
+      radius: Style.cornerRadius
+      color: "transparent"
+      borderSpec: Border.controlSpec("normal", root.foreground, Commons.Color.accent)
+
+      Row {
+        id: switchRow
+        anchors.fill: parent
+        anchors.margins: Style.space(2)
+
+        UsageTypeSegment {
+          height: parent.height
+          usageType: "session"
+          label: root.t("usageTypeSession", "Session")
+          tooltip: root.t("usageTypeSessionTooltip", "Show each account's 5-hour session in the bar (S)")
+        }
+
+        UsageTypeSegment {
+          height: parent.height
+          usageType: "week"
+          label: root.t("usageTypeWeek", "Week")
+          tooltip: root.t("usageTypeWeekTooltip", "Show each account's overall weekly usage in the bar (W)")
+        }
+      }
     }
 
     Row {

@@ -27,7 +27,6 @@ Panel {
   readonly property bool colorMascot: setting("colorMascot", true) !== false
   readonly property bool animationsEnabled: setting("animations", true) !== false
   readonly property bool renewClaude: setting("renewClaude", true) !== false
-  readonly property bool notificationsEnabled: setting("notifications", false) === true
   // `omarchy toggle animations` turns every shell animation off; the mascots follow it.
   readonly property bool motionAllowed: Style.duration(1000) > 0
 
@@ -117,51 +116,13 @@ Panel {
 
   function loadStatus(text) {
     var parsed = Model.parseStatus(text)
-    if (!parsed) return
-    status = parsed
-    checkAlerts(parsed)
+    if (parsed) status = parsed
   }
 
-  // MARK: Notifications
-
-  // Alerts already sent (key -> its window's reset). Every copy of the widget keeps this, so
-  // whichever one leads the refreshes knows what has been said; only the leader says it.
-  property var alertsSent: ({})
-  // The first status after the shell starts only sets what counts as already said, so a restart
-  // doesn't repeat what is already showing in the bar.
-  property bool alertsPrimed: false
-
-  function checkAlerts(parsed) {
-    var now = Date.now()
-    var sent = Model.pruneSent(alertsSent, now)
-    var fresh = []
-    var found = Model.alerts(parsed.accounts, now)
-    for (var i = 0; i < found.length; i++) {
-      if (sent.hasOwnProperty(found[i].key)) continue
-      fresh.push(found[i])
-      for (var j = 0; j < found[i].covers.length; j++) sent[found[i].covers[j]] = found[i].expiresAtSec
-    }
-    alertsSent = sent
-    var speak = alertsPrimed && notificationsEnabled && isLeader()
-    alertsPrimed = true
-    if (!speak) return
-    nowMs = now
-    for (var k = 0; k < fresh.length; k++) notify(fresh[k])
-  }
-
-  function notify(alert) {
-    // An argument list, never a shell string: names and labels are text from files and the APIs.
-    // Clicking it opens the panel.
-    Quickshell.execDetached(["omarchy-notification-send", "--app-name", "AI Usage", "-g", usageView.alertGlyph(alert),
-                             "-u", alert.kind === "pace" ? "low" : "normal",
-                             usageView.alertHeadline(alert), usageView.alertBody(alert),
-                             "--exec", "omarchy-shell", moduleName, "open"])
-  }
-
-  // By id (name|dir), not position, so a reordered accounts.json can't change the wrong one.
-  function setUsageType(accountId, type) {
-    if (editProc.running || !accountId) return
-    editProc.command = ["python3", script, "usage-type", accountId, type]
+  // What the bar shows, for every account at once.
+  function setUsageType(type) {
+    if (editProc.running || usageView.accounts.length === 0 || usageView.usageType === type) return
+    editProc.command = ["python3", script, "usage-type", type]
     editProc.running = true
   }
 
@@ -383,21 +344,6 @@ Panel {
       return "ok"
     }
     function animations(): string { return root.animationIds() }
-    // What would be notified now, sent or not, one per line: for checking the wording.
-    function alerts(): string {
-      var found = root.status ? Model.alerts(root.status.accounts, Date.now()) : []
-      return found.map(function(alert) {
-        return usageView.alertHeadline(alert) + ": " + usageView.alertBody(alert)
-      }).join("\n") || "none"
-    }
-    // Sends a notification to check they arrive, whatever the setting.
-    function testNotification(): string {
-      Quickshell.execDetached(["omarchy-notification-send", "--app-name", "AI Usage", "-g", "󰡴", "-u", "low",
-                               catalog.t("alertTestHeadline", "AI Usage"),
-                               Model.escapeMarkup(catalog.t("alertTestBody", "Notifications work. This is only a test.")),
-                               "--exec", "omarchy-shell", root.moduleName, "open"])
-      return root.notificationsEnabled ? "sent; notifications are on" : "sent; notifications are off"
-    }
   }
 
   function animationIds() {
@@ -457,6 +403,8 @@ Panel {
       onTextKey: function(text) {
         if (text === "r" || text === "R") root.refresh(true)
         else if (text === "e" || text === "E") root.editAccounts()
+        else if (text === "s" || text === "S") root.setUsageType("session")
+        else if (text === "w" || text === "W") root.setUsageType("week")
       }
 
       Flickable {
@@ -476,7 +424,7 @@ Panel {
           view: usageView
           onRefreshRequested: root.refresh(true)
           onEditRequested: root.editAccounts()
-          onUsageTypeRequested: function(accountId, usageType) { root.setUsageType(accountId, usageType) }
+          onUsageTypeRequested: function(usageType) { root.setUsageType(usageType) }
         }
       }
     }

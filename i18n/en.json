@@ -1,15 +1,6 @@
 {
   "actionEdit": "Edit accounts (E)",
   "actionRefresh": "Refresh now (R)",
-  "alertCritical": "%1 is at %2.",
-  "alertFull": "%1 is used up.",
-  "alertHeadlineGroup": "%1 · %2",
-  "alertPace": "%1 is at %2 and on pace to run out in about %3.",
-  "alertResetAround": "It resets around %1.",
-  "alertResetExpiring": "%1 expires unused in %2.",
-  "alertResetIn": "It resets in %1.",
-  "alertTestBody": "Notifications work. This is only a test.",
-  "alertTestHeadline": "AI Usage",
   "cachedAgo": "Cached data from %1 ago",
   "cachedJustNow": "Cached data from just now",
   "empty": "No accounts yet. Add a Claude Code or Codex login with ai-usage add, or edit %1.",
@@ -35,7 +26,7 @@
   "tooltipNoAccounts": "AI Usage: no accounts configured",
   "updated": "Updated %1",
   "usageTypeSession": "Session",
-  "usageTypeSessionTooltip": "The bar shows this account's 5-hour session. Click to show the overall weekly usage instead.",
+  "usageTypeSessionTooltip": "Show each account's 5-hour session in the bar (S)",
   "usageTypeWeek": "Week",
-  "usageTypeWeekTooltip": "The bar shows this account's overall weekly usage. Click to show the 5-hour session instead."
+  "usageTypeWeekTooltip": "Show each account's overall weekly usage in the bar (W)"
 }
