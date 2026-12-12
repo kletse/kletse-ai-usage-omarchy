@@ -573,6 +573,8 @@ class Refresh(Sandbox):
         self.assertEqual(claude["menuText"], "42%")
         self.assertIn("Token expired", claude["error"])
         self.assertIsNone(codex["retryAfter"])
+        # The numbers kept are from before the failed fetch, and say so.
+        self.assertIn("Cached data from", ai.render_text(status, now=now[0] + 700).split("Codex")[0])
 
     def test_new_account_is_fetched_at_once_and_removed_ones_forgotten(self):
         self.write_config([{"name": "A", "provider": "claude", "dir": "/a"}])

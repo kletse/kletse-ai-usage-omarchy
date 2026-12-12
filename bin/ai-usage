@@ -784,7 +784,7 @@ class CodexProvider:
         except FetchError as error:
             return self.session_log_snapshot(error.description)
         if auth["expiresAt"] is not None and auth["expiresAt"] < now:
-            return self.session_log_snapshot("Token expired. Run Codex to refresh it.", auth)
+            return self.session_log_snapshot("Token expired. Send Codex a message to renew it.", auth)
 
         headers = {"Authorization": f"Bearer {auth['accessToken']}", "User-Agent": "ai-usage",
                    "Accept": "application/json"}
@@ -796,7 +796,7 @@ class CodexProvider:
             return snapshot(codex_windows(usage), auth["email"], codex_plan_name(usage.get("plan_type") or auth["plan"]),
                             reset_credits=self.reset_credits(codex_reset_count(usage), headers, now))
         if status in (401, 403):
-            return self.session_log_snapshot("Token rejected. Run Codex to refresh it.", auth)
+            return self.session_log_snapshot("Token rejected, as after a plan change. Send Codex a message to renew it.", auth)
         if status == 429:
             raise FetchError("Rate limited by ChatGPT", retry_after_from(response_headers))
         raise FetchError(f"ChatGPT returned HTTP {status}")
@@ -1425,7 +1425,8 @@ def render_text(status, now=None):
                     continue
                 when = f"expires in {format_duration(expires - now)}" if expires else "expiry unknown"
                 lines.append(f"  Reset available: {credit.get('title') or 'Reset'} · {when}")
-            if snap.get("staleReason"):
+            # A fetch that failed, or fell back to an older copy, leaves older numbers showing.
+            if snap.get("staleReason") or entry.get("fetchNote") or entry.get("fetchFailed"):
                 lines.append(f"  Cached data from {format_age(now - snap['fetchedAt'])}")
         elif not entry.get("error"):
             lines.append("  Not fetched yet")

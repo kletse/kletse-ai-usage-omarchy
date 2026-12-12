@@ -369,7 +369,7 @@ Column {
       }
 
       PlainText {
-        visible: !!root.view && root.view.isStale(card.snapshot)
+        visible: !!root.view && root.view.isEntryStale(card.entry)
         text: card.snapshot && root.view ? root.view.ageText(card.snapshot.fetchedAt) : ""
         color: root.view ? root.view.warningColor : root.foreground
         font.pixelSize: Style.font.caption

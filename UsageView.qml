@@ -82,10 +82,15 @@ QtObject {
       || nowMs / 1000 - Number(snapshot.fetchedAt) > Math.max(2 * refreshIntervalSec, 900))
   }
 
-  // Whether account `index`'s numbers are old: a cached copy, a failed fetch, or a long gap.
+  // Whether an account's numbers are old: a cached copy, a long gap, or a last fetch that failed
+  // or only found an older copy (its fetchNote says why), so what shows is from before.
+  function isEntryStale(entry) {
+    return !!entry && !!entry.snapshot
+      && (isStale(entry.snapshot) || entry.fetchFailed === true || !!entry.fetchNote)
+  }
+
   function isAccountStale(index) {
-    var entry = accounts[index]
-    return !!entry && !!entry.snapshot && (isStale(entry.snapshot) || entry.fetchFailed === true)
+    return isEntryStale(accounts[index])
   }
 
   // The bar's number in the meters' colors once it warns; otherwise the bar's own text color.
